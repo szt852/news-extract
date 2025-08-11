@@ -3,9 +3,9 @@ import pymysql
 # 数据库配置，用于生产环境
 DB_CONFIG = {
 	'host': '',
-	'user': 'szt',
-	'password': 'szt@16699182571',
-	'database': 'aitools',
+	'user': '',
+	'password': '',
+	'database': '',
 	'charset': 'utf8mb4',
 	'cursorclass': pymysql.cursors.DictCursor
 }
@@ -17,7 +17,7 @@ DB_CONFIG = {
 # 	# 'host': '127.0.0.1',
 # 	'user': 'root',
 # 	'password': '0000',
-# 	'database': 'aitools',
+# 	'database': '',
 # 	'charset': 'utf8mb4',
 # 	'cursorclass': pymysql.cursors.DictCursor
 # }
