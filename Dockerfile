@@ -22,5 +22,15 @@ EXPOSE 4399
 # 启动命令
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "4399"]
 
-
+# 本地终端运行
 #uvicorn main:app --reload --host 127.0.0.1 --port 4399
+
+# 本地docker上构建
+# docker build -t news-extract-app .
+# 本地docker上加载运行容器
+# docker run -d --name news-extract -p 4399:4399 news-extract-app
+
+# 本地打包
+#docker save -o news-extract-app.tar news-extract-app
+# 云端加载
+#docker load -i news-extract-app.tar

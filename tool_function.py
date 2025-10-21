@@ -167,6 +167,7 @@ def create_table():
 def insert_into_db(data):
 	# 若没有建表则新建表
 	create_table()
+	insert_count = 0
 	try:
 		# 1. 连接数据库
 		connection = pymysql.connect(**DB_CONFIG)
@@ -174,7 +175,7 @@ def insert_into_db(data):
 		sql = "INSERT IGNORE INTO `news_articles` (title, bankuai, time, url, laiyuan, shengnei) VALUES (%s, %s, %s, %s, %s, %s)"
 		# 3. 处理数据并插入
 		with connection.cursor() as cursor:
-			insert_count = 0
+
 			# for item in data.values():
 			for item in data:
 				# 限制条件

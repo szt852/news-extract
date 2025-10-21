@@ -412,11 +412,11 @@ async def get_shengneidongxiang_news(news_count: int=30):
 async def get_yewudongtai_news(news_count: int=30):
     """
     调用案例:
-    http://127.0.0.1:4399/get_keyword_news?keyword=人才&news_count=10
+    http://127.0.0.1:4399/get_yewudongtai_news?news_count=10
     支持各种引号调用（会自动处理）:
-    http://127.0.0.1:4399/get_keyword_news?keyword="人才"&news_count=10
-    http://127.0.0.1:4399/get_keyword_news?keyword='人才'&news_count=10
-    http://127.0.0.1:4399/get_keyword_news?keyword=“人才”&news_count=10
+    http://127.0.0.1:4399/get_yewudongtai_news?news_count=10
+    http://127.0.0.1:4399/get_yewudongtai_news?news_count=10
+    http://127.0.0.1:4399/get_yewudongtai_news?news_count=10
     :param news_count:
     :return:
     """
