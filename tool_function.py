@@ -164,6 +164,247 @@ def create_table():
 
 
 
+def create_extraction_log_table():
+	"""创建新闻抽取日志表，用于记录各来源的爬取情况"""
+	try:
+		connection = pymysql.connect(**DB_CONFIG)
+		sql = """
+		CREATE TABLE IF NOT EXISTS `news_extraction_log` (
+			`id` int NOT NULL AUTO_INCREMENT COMMENT '编号',
+			`source_name` varchar(50) NOT NULL COMMENT '来源名称',
+			`fetched_count` int NOT NULL DEFAULT 0 COMMENT '从来源爬取到的数据量',
+			`inserted_count` int NOT NULL DEFAULT 0 COMMENT '新增加到本地的数据量',
+			`status` varchar(20) NOT NULL COMMENT '状态: success/failed',
+			`error_msg` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT '错误信息',
+			`batch_time` datetime DEFAULT NULL COMMENT '批次时间，同一批次抽取时间相同',
+			`extract_time` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '抽取时间',
+			PRIMARY KEY (`id`) USING BTREE,
+			INDEX `idx_source_time` (`source_name`, `extract_time`) USING BTREE,
+			INDEX `idx_batch_time` (`batch_time`) USING BTREE
+		) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
+		"""
+		with connection.cursor() as cursor:
+			cursor.execute(sql)
+		connection.commit()
+	except Exception as e:
+		print(f"创建日志表失败: {e}")
+		traceback.print_exc()
+		if 'connection' in locals():
+			connection.rollback()
+	finally:
+		if 'connection' in locals() and connection.open:
+			connection.close()
+	
+	# 兼容旧表：如果 batch_time 列不存在则添加
+	try:
+		connection = pymysql.connect(**DB_CONFIG)
+		with connection.cursor() as cursor:
+			cursor.execute("SHOW COLUMNS FROM `news_extraction_log` LIKE 'batch_time'")
+			if not cursor.fetchone():
+				cursor.execute("ALTER TABLE `news_extraction_log` ADD COLUMN `batch_time` datetime DEFAULT NULL COMMENT '批次时间，同一批次抽取时间相同'")
+				cursor.execute("ALTER TABLE `news_extraction_log` ADD INDEX `idx_batch_time` (`batch_time`)")
+				connection.commit()
+	except Exception:
+		pass
+	finally:
+		if 'connection' in locals() and connection.open:
+			connection.close()
+
+
+def log_extraction_detail(source_name, fetched_count, inserted_count, status, error_msg="", batch_time=None):
+	"""记录单次来源抽取明细到日志表"""
+	create_extraction_log_table()
+	try:
+		connection = pymysql.connect(**DB_CONFIG)
+		sql = """
+		INSERT INTO `news_extraction_log` (source_name, fetched_count, inserted_count, status, error_msg, batch_time)
+		VALUES (%s, %s, %s, %s, %s, %s)
+		"""
+		with connection.cursor() as cursor:
+			cursor.execute(sql, (source_name, fetched_count, inserted_count, status, error_msg, batch_time))
+		connection.commit()
+		print(f"[日志] {source_name}: fetched={fetched_count}, inserted={inserted_count}, status={status}, batch={batch_time}")
+	except Exception as e:
+		print(f"记录抽取日志失败: {e}")
+		traceback.print_exc()
+		if 'connection' in locals():
+			connection.rollback()
+	finally:
+		if 'connection' in locals() and connection.open:
+			connection.close()
+
+
+def get_extraction_stats(page=1, size=30, sort_by='batch_time', order='desc'):
+	"""获取各来源的抽取统计，供仪表盘展示。支持批次历史分页、排序。
+	参数:
+		page: 批次历史页码（从1开始）
+		size: 每页条数
+		sort_by: 排序字段（batch_time/total_fetched/total_inserted/source_count）
+		order: asc 或 desc
+	"""
+	create_extraction_log_table()
+	create_table()
+	try:
+		connection = pymysql.connect(**DB_CONFIG)
+
+		# ====== 1. 各来源最新一条记录（用于状态卡片） ======
+		sql_latest = """
+		SELECT source_name, fetched_count, inserted_count, status, error_msg, extract_time
+		FROM `news_extraction_log` t1
+		WHERE extract_time = (
+			SELECT MAX(extract_time) FROM `news_extraction_log` t2 WHERE t2.source_name = t1.source_name
+		)
+		ORDER BY extract_time DESC
+		"""
+
+		# ====== 2. news_articles 表总量统计 ======
+		# 累计获取总量（新闻表总条数）
+		sql_total_articles = "SELECT COUNT(*) as total FROM `news_articles`"
+		# 本月新增（新闻表本月入库条数）
+		sql_month_articles = "SELECT COUNT(*) as total FROM `news_articles` WHERE created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')"
+		# 24h 新增（新闻表24小时入库条数）
+		sql_24h_articles = "SELECT COUNT(*) as total FROM `news_articles` WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)"
+
+		# ====== 3. 累计分类统计 ======
+		sql_total_by_bankuai = """
+		SELECT bankuai as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE bankuai IS NOT NULL AND bankuai != '' GROUP BY bankuai ORDER BY cnt DESC
+		"""
+		sql_total_by_laiyuan = """
+		SELECT laiyuan as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE laiyuan IS NOT NULL AND laiyuan != '' GROUP BY laiyuan ORDER BY cnt DESC
+		"""
+		sql_total_by_shengnei = """
+		SELECT shengnei as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE shengnei IS NOT NULL AND shengnei != '' GROUP BY shengnei ORDER BY cnt DESC
+		"""
+
+		# ====== 4. 本月新增分类统计 ======
+		sql_month_by_bankuai = """
+		SELECT bankuai as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE bankuai IS NOT NULL AND bankuai != '' AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')
+		GROUP BY bankuai ORDER BY cnt DESC
+		"""
+		sql_month_by_laiyuan = """
+		SELECT laiyuan as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE laiyuan IS NOT NULL AND laiyuan != '' AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')
+		GROUP BY laiyuan ORDER BY cnt DESC
+		"""
+		sql_month_by_shengnei = """
+		SELECT shengnei as name, COUNT(*) as cnt FROM `news_articles`
+		WHERE shengnei IS NOT NULL AND shengnei != '' AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')
+		GROUP BY shengnei ORDER BY cnt DESC
+		"""
+
+		# ====== 5. 批次历史（分页排序） ======
+		sql_batches_count = """
+		SELECT COUNT(DISTINCT batch_time) as total FROM `news_extraction_log` WHERE batch_time IS NOT NULL
+		"""
+		valid_sorts = {
+			'batch_time': 'batch_time',
+			'total_fetched': 'total_fetched',
+			'total_inserted': 'total_inserted',
+			'source_count': 'source_count'
+		}
+		sort_col = valid_sorts.get(sort_by, 'batch_time')
+		order_str = 'DESC' if order.lower() == 'desc' else 'ASC'
+		offset = (page - 1) * size
+		sql_batches = f"""
+		SELECT 
+			batch_time,
+			SUM(fetched_count) as total_fetched,
+			SUM(inserted_count) as total_inserted,
+			COUNT(*) as source_count,
+			SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) as success_count,
+			MAX(extract_time) as extract_time
+		FROM `news_extraction_log`
+		WHERE batch_time IS NOT NULL
+		GROUP BY batch_time
+		ORDER BY {sort_col} {order_str}
+		LIMIT %s OFFSET %s
+		"""
+
+		with connection.cursor() as cursor:
+			# 来源最新状态
+			cursor.execute(sql_latest)
+			latest = cursor.fetchall()
+
+			# news_articles 总量
+			cursor.execute(sql_total_articles)
+			total_articles_row = cursor.fetchone()
+			cursor.execute(sql_month_articles)
+			month_articles_row = cursor.fetchone()
+			cursor.execute(sql_24h_articles)
+			h24_articles_row = cursor.fetchone()
+
+			# 累计分类统计
+			cursor.execute(sql_total_by_bankuai)
+			total_bankuai = cursor.fetchall()
+			cursor.execute(sql_total_by_laiyuan)
+			total_laiyuan = cursor.fetchall()
+			cursor.execute(sql_total_by_shengnei)
+			total_shengnei = cursor.fetchall()
+
+			# 本月分类统计
+			cursor.execute(sql_month_by_bankuai)
+			month_bankuai = cursor.fetchall()
+			cursor.execute(sql_month_by_laiyuan)
+			month_laiyuan = cursor.fetchall()
+			cursor.execute(sql_month_by_shengnei)
+			month_shengnei = cursor.fetchall()
+
+			# 批次分页
+			cursor.execute(sql_batches_count)
+			batch_total_row = cursor.fetchone()
+			batch_total = batch_total_row['total'] if batch_total_row else 0
+			cursor.execute(sql_batches, (size, offset))
+			batches = cursor.fetchall()
+
+		connection.commit()
+
+		return {
+			"latest": latest,
+			"article_stats": {
+				"total": total_articles_row['total'] if total_articles_row else 0,
+				"month": month_articles_row['total'] if month_articles_row else 0,
+				"h24": h24_articles_row['total'] if h24_articles_row else 0,
+			},
+			"total_classify": {
+				"bankuai": total_bankuai,
+				"laiyuan": total_laiyuan,
+				"shengnei": total_shengnei,
+			},
+			"month_classify": {
+				"bankuai": month_bankuai,
+				"laiyuan": month_laiyuan,
+				"shengnei": month_shengnei,
+			},
+			"batches": batches,
+			"batch_pagination": {
+				"page": page,
+				"size": size,
+				"total": batch_total,
+				"total_pages": max(1, (batch_total + size - 1) // size),
+				"sort_by": sort_by,
+				"order": order
+			}
+		}
+	except Exception as e:
+		print(f"获取统计数据失败: {e}")
+		traceback.print_exc()
+		return {
+			"latest": [],
+			"article_stats": {"total": 0, "month": 0, "h24": 0},
+			"total_classify": {"bankuai": [], "laiyuan": [], "shengnei": []},
+			"month_classify": {"bankuai": [], "laiyuan": [], "shengnei": []},
+			"batches": [],
+			"batch_pagination": {"page": page, "size": size, "total": 0, "total_pages": 1, "sort_by": sort_by, "order": order}
+		}
+	finally:
+		if 'connection' in locals() and connection.open:
+			connection.close()
+
+
 def insert_into_db(data):
 	# 若没有建表则新建表
 	create_table()

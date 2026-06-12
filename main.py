@@ -3,8 +3,15 @@
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse
+import os
+
 # 创建应用
 app = FastAPI()
+
+# 挂载静态文件目录
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 from extract_news_2_db.jjrb import get_all_jjrb_news
 from extract_news_2_db.rmw import get_all_rmw_news
@@ -16,7 +23,7 @@ from tool_function import insert_into_db, get_now_date, get_html, get_rmw_bankua
     get_all_news_shixian, get_today_rs_news_shixian, get_shengneidongxiang_shixian, get_seven_days_prior, \
     get_rensheyaowen_shixian, get_yvlunshengying_shixian, get_yewudongtai_shixian, get_today_news_non_rs_shixian, \
     get_keyword_shixian, get_latest_update_time_shixian, get_today_rs_news_other_laiyuan_shixian, clean_quotes, \
-    setup_scheduler, setup_logging, fit_leader
+    setup_scheduler, setup_logging, fit_leader, log_extraction_detail, get_extraction_stats
 from extract_news_2_db.zgldbzb import get_all_zgldbzb_news
 
 
@@ -206,15 +213,19 @@ async def lifespan(app: FastAPI):
     print("启动前执行")
     """应用启动时初始化日志和定时任务"""
     logger = setup_logging()
+    scheduler = None
 
     try:
-        setup_scheduler(extract_news)
+        scheduler = setup_scheduler(extract_news)
         logger.info("Scheduler started successfully")
     except Exception as e:
         logger.error(f"Failed to start scheduler: {str(e)}")
 
     yield
-    print("关闭后前执行")
+    print("关闭后执行")
+    if scheduler:
+        scheduler.shutdown(wait=False)
+        logger.info("Scheduler shutdown")
 
 app = FastAPI(lifespan=lifespan)
 
@@ -231,72 +242,69 @@ def hello(input_str: str):
 
 @app.get("/extract_news", tags=["爬取"], summary="爬取新闻并插入mysql数据库，根据url判断唯一性，不重复插入。")
 async def extract_news():
-    # 获取各渠道数据
-    all_news_data = []
+    """逐个来源爬取并入库，精确记录各来源的获取量与新增量"""
+    from datetime import datetime
+    batch_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+    sources = [
+        ("中国劳动保障新闻网", lambda: get_all_zgldbzb_news(zgldbzb_url_dict)),
+        ("中国就业网", lambda: get_all_zgjy_news(zgjy_url_dict)),
+        ("省人社厅网站", lambda: get_all_srst_news(srst_url_dict)),
+        ("人民日报", lambda: get_all_rmw_news(rmw_url_dict, now_date)),
+        ("新华网", lambda: get_all_xhs_news(xhs_url_dict)),
+    ]
+
+    source_results = []
     exception_list = []
     exception_detail = ""
+    total_inserted = 0
 
-    # 获取并添加各渠道数据
-    # 获取并添加各渠道数据（带错误处理）
-    try:
-        all_news_data.extend(get_all_zgldbzb_news(zgldbzb_url_dict).values())
-    except Exception as e:
-        exception_value = f"获取中国劳动保障新闻网数据出错: {str(e)}"
-        exception_list.append(exception_value)
-        print(exception_value)
-        # 可以添加日志记录或错误处理逻辑
+    for source_name, fetch_func in sources:
+        try:
+            data_dict = fetch_func()
+            data_list = list(data_dict.values())
+            fetched_count = len(data_list)
 
-    try:
-        all_news_data.extend(get_all_zgjy_news(zgjy_url_dict).values())
-    except Exception as e:
-        exception_value = f"获取中国就业网数据出错: {str(e)}"
-        exception_list.append(exception_value)
-        print(exception_value)
+            if fetched_count > 0:
+                _, _, inserted_count = insert_into_db(data_list)
+            else:
+                inserted_count = 0
 
-    try:
-        all_news_data.extend(get_all_srst_news(srst_url_dict).values())
-    except Exception as e:
-        exception_value = f"获取省人社厅新闻数据出错: {str(e)}"
-        exception_list.append(exception_value)
-        print(exception_value)
-
-    try:
-        all_news_data.extend(get_all_rmw_news(rmw_url_dict, now_date).values())
-    except Exception as e:
-        exception_value = f"获取人民网新闻数据出错: {str(e)}"
-        exception_list.append(exception_value)
-        print(exception_value)
-
-    try:
-        all_news_data.extend(get_all_xhs_news(xhs_url_dict).values())
-    except Exception as e:
-        exception_value = f"获取新华社新闻数据出错: {str(e)}"
-        exception_list.append(exception_value)
-        print(exception_value)
-
-    # try:
-    #     all_news_data.extend(get_all_jjrb_news(jjrb_url_dict).values())
-    # except Exception as e:
-    #     exception_value = f"获取经济日报新闻数据出错: {str(e)}"
-    #     exception_list.append(exception_value)
-    #     print(exception_value)
-
-    # 一次性插入所有数据
-    result_str, select_count, insert_count = insert_into_db(all_news_data)
+            total_inserted += inserted_count
+            log_extraction_detail(source_name, fetched_count, inserted_count, "success", "", batch_time)
+            source_results.append({
+                "source": source_name,
+                "fetched": fetched_count,
+                "inserted": inserted_count,
+                "status": "success"
+            })
+        except Exception as e:
+            error_msg = str(e)
+            exception_value = f"获取{source_name}数据出错: {error_msg}"
+            exception_list.append(exception_value)
+            print(exception_value)
+            log_extraction_detail(source_name, 0, 0, "failed", error_msg, batch_time)
+            source_results.append({
+                "source": source_name,
+                "fetched": 0,
+                "inserted": 0,
+                "status": "failed",
+                "error": error_msg
+            })
 
     # 判断是否适合给领导看
-    if insert_count > 0:
-        fit_leader(insert_count)
+    if total_inserted > 0:
+        fit_leader(total_inserted)
 
-    # 将错误信息添加到结果中
+    total_fetched = sum(s["fetched"] for s in source_results)
+    result_str = f"尝试插入新闻数据 {total_fetched} 条，成功插入 {total_inserted} 条！"
+
     if exception_list:
-        # 创建错误信息标题
         error_header = "\n\n====== 数据获取过程中出现以下问题 ======\n"
-        # 将错误列表转换为字符串，每条错误信息换行显示
         error_details = "\n".join(exception_list)
-        # 将错误信息拼接到结果字符串
         exception_detail = error_header + error_details
-    return {"result": result_str, "exception": exception_detail}
+
+    return {"result": result_str, "exception": exception_detail, "details": source_results}
 
 
 
@@ -493,6 +501,26 @@ async def get_latest_update_time(news_count:int=1):
 #     result, result_str = get_all_news_shixian()
 #     return {"result_str": result_str, "result": result}
 
+
+
+@app.get("/dashboard", response_class=HTMLResponse, tags=["监控"], summary="数据采集监控仪表盘")
+async def dashboard():
+    """返回数据采集监控台的 HTML 页面"""
+    dashboard_path = os.path.join(os.path.dirname(__file__), "static", "dashboard.html")
+    with open(dashboard_path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+@app.get("/api/stats", tags=["监控"], summary="获取各来源抽取统计数据")
+async def api_stats(page: int = 1, size: int = 20, sort_by: str = "batch_time", order: str = "desc"):
+    """供仪表盘调用的 JSON 数据接口。支持批次历史分页、排序。
+    参数:
+        page: 批次历史页码（从1开始）
+        size: 每页条数（默认20）
+        sort_by: 排序字段（batch_time/total_fetched/total_inserted/source_count）
+        order: asc 或 desc
+    """
+    return get_extraction_stats(page=page, size=size, sort_by=sort_by, order=order)
 
 
 # 启动服务

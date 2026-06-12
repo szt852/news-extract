@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NewsExtract 数据采集监控台</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f0f2f5;
+            color: #333;
+            line-height: 1.6;
+        }
+        .header {
+            background: linear-gradient(135deg, #1a73e8 0%, #0d47a1 100%);
+            color: white;
+            padding: 20px 32px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+        .header-left h1 { font-size: 22px; font-weight: 600; }
+        .header-left .subtitle { font-size: 13px; opacity: 0.85; margin-top: 4px; }
+        .header-left .refresh-info {
+            font-size: 11px;
+            opacity: 0.7;
+            margin-top: 6px;
+        }
+        .search-btn {
+            border: none;
+            outline: none;
+            padding: 10px 22px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+        }
+        .search-btn.ready {
+            background: #fff;
+            color: #1a73e8;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+        .search-btn.ready:hover {
+            background: #e3f2fd;
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        }
+        .search-btn.searching {
+            background: #9e9e9e;
+            color: white;
+            cursor: not-allowed;
+        }
+        .search-btn.cooldown {
+            background: #757575;
+            color: white;
+            cursor: not-allowed;
+        }
+        .search-btn .spinner {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            border: 2px solid rgba(255,255,255,0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+        /* 搜索提示条 */
+        .search-toast {
+            border-radius: 10px;
+            padding: 14px 20px;
+            margin-bottom: 20px;
+            font-size: 14px;
+            display: none;
+            align-items: flex-start;
+            gap: 10px;
+            animation: slideDown 0.3s ease;
+        }
+        .search-toast.show { display: flex; }
+        .search-toast.success { background: #e8f5e9; color: #2e7d32; border: 1px solid #c8e6c9; }
+        .search-toast.error { background: #ffebee; color: #c62828; border: 1px solid #ffcdd2; }
+        .search-toast.info { background: #e3f2fd; color: #1565c0; border: 1px solid #bbdefb; }
+        .search-toast .toast-icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
+        .search-toast .toast-body { flex: 1; }
+        .search-toast .toast-title { font-weight: 600; margin-bottom: 4px; }
+        .search-toast .toast-detail { font-size: 13px; opacity: 0.9; line-height: 1.5; }
+        @keyframes slideDown {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .summary-bar {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 16px;
+            margin-bottom: 28px;
+        }
+        .summary-item {
+            background: white;
+            border-radius: 12px;
+            padding: 18px 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            text-align: center;
+        }
+        .summary-item .num {
+            font-size: 26px;
+            font-weight: 700;
+            color: #1a73e8;
+        }
+        .summary-item .num.purple { color: #7c4dff; }
+        .summary-item .num.green { color: #4caf50; }
+        .summary-item .num.orange { color: #ff9800; }
+        .summary-item .num.red { color: #f44336; }
+        .summary-item .num.blue { color: #2196f3; }
+
+        /* 分类统计 */
+        .classify-section {
+            margin-bottom: 28px;
+        }
+        .classify-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 20px;
+        }
+        .classify-card {
+            background: white;
+            border-radius: 12px;
+            padding: 18px 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+        .classify-card h4 {
+            font-size: 14px;
+            font-weight: 600;
+            color: #555;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        .classify-list {
+            list-style: none;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+        .classify-list li {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 0;
+            font-size: 13px;
+            border-bottom: 1px solid #f8f8f8;
+        }
+        .classify-list li:last-child { border-bottom: none; }
+        .classify-list .name {
+            color: #444;
+            flex: 1;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            padding-right: 12px;
+        }
+        .classify-list .bar-wrap {
+            width: 80px;
+            height: 6px;
+            background: #f0f0f0;
+            border-radius: 3px;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .classify-list .bar {
+            height: 100%;
+            background: #1a73e8;
+            border-radius: 3px;
+        }
+        .classify-list .count {
+            font-weight: 600;
+            color: #333;
+            min-width: 40px;
+            text-align: right;
+            flex-shrink: 0;
+        }
+        .summary-item .label {
+            font-size: 12px;
+            color: #666;
+            margin-top: 6px;
+        }
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 20px;
+            margin-bottom: 28px;
+        }
+        .stat-card {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            transition: transform 0.2s, box-shadow 0.2s;
+            border-left: 4px solid #e0e0e0;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.12);
+        }
+        .stat-card.success { border-left-color: #4caf50; }
+        .stat-card.failed { border-left-color: #f44336; }
+        .stat-card .source-name {
+            font-size: 15px;
+            font-weight: 600;
+            color: #1a73e8;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .status-badge {
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-weight: 500;
+        }
+        .status-badge.success { background: #e8f5e9; color: #2e7d32; }
+        .status-badge.failed { background: #ffebee; color: #c62828; }
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid #f5f5f5;
+            font-size: 13px;
+        }
+        .stat-row:last-child { border-bottom: none; }
+        .stat-row .label { color: #666; }
+        .stat-row .value { font-weight: 600; color: #333; }
+        .stat-row .value.inserted { color: #4caf50; }
+        .stat-row .value.fetched { color: #1a73e8; }
+        .error-msg {
+            margin-top: 8px;
+            padding: 8px;
+            background: #ffebee;
+            border-radius: 6px;
+            font-size: 12px;
+            color: #c62828;
+            word-break: break-all;
+        }
+        .section-title {
+            font-size: 18px;
+            font-weight: 600;
+            margin: 24px 0 16px;
+            color: #1a237e;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .section-title::before {
+            content: '';
+            display: inline-block;
+            width: 4px;
+            height: 18px;
+            background: #1a73e8;
+            border-radius: 2px;
+        }
+        .table-wrap {
+            background: white;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th {
+            background: #f8f9fa;
+            padding: 12px 16px;
+            text-align: left;
+            font-weight: 600;
+            color: #555;
+            border-bottom: 1px solid #e0e0e0;
+            user-select: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        th:hover { background: #e8eaed; }
+        th .sort-icon {
+            margin-left: 4px;
+            font-size: 11px;
+            color: #999;
+        }
+        th .sort-icon.active { color: #1a73e8; }
+        td {
+            padding: 12px 16px;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        tr:hover { background: #f8f9fa; }
+        tr:last-child td { border-bottom: none; }
+        .td-status {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .td-status.success { background: #e8f5e9; color: #2e7d32; }
+        .td-status.partial { background: #fff3e0; color: #e65100; }
+        .td-status.failed { background: #ffebee; color: #c62828; }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+        }
+        .empty {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+            font-size: 14px;
+        }
+        /* 分页控件 */
+        .pagination {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 16px;
+            gap: 4px;
+            background: #fafafa;
+            border-top: 1px solid #f0f0f0;
+        }
+        .pagination button {
+            border: 1px solid #ddd;
+            background: white;
+            color: #333;
+            padding: 6px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: all 0.2s;
+            min-width: 32px;
+        }
+        .pagination button:hover:not(:disabled) {
+            border-color: #1a73e8;
+            color: #1a73e8;
+        }
+        .pagination button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        .pagination button.active {
+            background: #1a73e8;
+            color: white;
+            border-color: #1a73e8;
+        }
+        .pagination .page-info {
+            font-size: 13px;
+            color: #666;
+            margin: 0 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-left">
+            <h1>📡 NewsExtract 数据采集监控台</h1>
+            <div class="subtitle">实时监控各新闻来源的数据抽取情况与系统运行状态</div>
+            <div class="refresh-info" id="refreshInfo">正在加载数据...</div>
+        </div>
+        <button class="search-btn ready" id="searchBtn" onclick="startSearch()">
+            🚀 立即全网搜索
+        </button>
+    </div>
+
+    <div class="container">
+        <!-- 搜索提示条 -->
+        <div class="search-toast" id="searchToast">
+            <span class="toast-icon" id="toastIcon">✅</span>
+            <div class="toast-body">
+                <div class="toast-title" id="toastTitle"></div>
+                <div class="toast-detail" id="toastDetail"></div>
+            </div>
+        </div>
+
+        <!-- 汇总指标 -->
+        <div class="summary-bar" id="summaryBar"></div>
+
+        <!-- 各来源状态卡片 -->
+        <div class="section-title">各来源数据抽取状态</div>
+        <div class="stats-grid" id="statsGrid">
+            <div class="loading">正在加载...</div>
+        </div>
+
+        <!-- 累计分类统计 -->
+        <div class="section-title">分类统计 · 累计获取总量</div>
+        <div class="classify-grid" id="totalClassifyGrid"></div>
+
+        <!-- 本月新增分类统计 -->
+        <div class="section-title">分类统计 · 本月新增</div>
+        <div class="classify-grid" id="monthClassifyGrid"></div>
+
+        <!-- 最近抽取历史（按批次） -->
+        <div class="section-title">最近抽取历史（按批次）</div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th data-sort="batch_time">抽取时间 <span class="sort-icon">▼</span></th>
+                        <th data-sort="total_fetched">获取数据总量 <span class="sort-icon">⇅</span></th>
+                        <th data-sort="total_inserted">新增到本地 <span class="sort-icon">⇅</span></th>
+                        <th data-sort="source_count">涉及来源 <span class="sort-icon">⇅</span></th>
+                        <th>成功/失败</th>
+                        <th>状态</th>
+                    </tr>
+                </thead>
+                <tbody id="historyTable">
+                    <tr><td colspan="6" class="loading">正在加载...</td></tr>
+                </tbody>
+            </table>
+            <div class="pagination" id="pagination"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = window.location.origin;
+        // 前端状态
+        let pageState = {
+            page: 1,
+            size: 20,
+            sort_by: 'batch_time',
+            order: 'desc'
+        };
+        // 搜索按钮状态
+        const COOLDOWN_SECONDS = 60; // 冷却时间（秒）
+        let isSearching = false;
+        let cooldownEndTime = 0;
+        let cooldownTimer = null;
+
+        async function loadStats() {
+            try {
+                const params = new URLSearchParams({
+                    page: pageState.page,
+                    size: pageState.size,
+                    sort_by: pageState.sort_by,
+                    order: pageState.order
+                });
+                const res = await fetch(`${API_BASE}/api/stats?${params.toString()}`);
+                const data = await res.json();
+                renderSummary(data);
+                renderCards(data.latest || []);
+                renderClassifyStats(data);
+                renderBatches(data.batches || []);
+                renderPagination(data.batch_pagination || {});
+                updateSortIcons();
+                updateRefreshTime();
+            } catch (err) {
+                document.getElementById('statsGrid').innerHTML =
+                    `<div style="grid-column: 1 / -1; text-align:center; padding:40px; color:#c62828;">加载失败: ${err.message}</div>`;
+            }
+        }
+
+        // ========== 全网搜索按钮逻辑 ==========
+        function startSearch() {
+            if (isSearching) return;
+            const now = Date.now();
+            if (now < cooldownEndTime) return;
+
+            isSearching = true;
+            updateSearchBtnUI();
+            hideToast();
+
+            // 发送请求
+            fetch(`${API_BASE}/extract_news`)
+                .then(res => res.json())
+                .then(data => {
+                    isSearching = false;
+                    cooldownEndTime = Date.now() + COOLDOWN_SECONDS * 1000;
+                    startCooldownTimer();
+
+                    const successInserted = data.details ? data.details.reduce((sum, d) => sum + (d.inserted || 0), 0) : 0;
+                    const successFetched = data.details ? data.details.reduce((sum, d) => sum + (d.fetched || 0), 0) : 0;
+
+                    if (data.exception && data.exception.trim()) {
+                        // 部分成功，有异常
+                        showToast('partial', '搜索完成（部分异常）', 
+                            `${data.result}<br>获取: ${successFetched} 条，新增: ${successInserted} 条<br>异常信息: ${data.exception.replace(/\n/g, '<br>')}`);
+                    } else {
+                        showToast('success', '搜索完成', 
+                            `${data.result}<br>获取: ${successFetched} 条，新增: ${successInserted} 条`);
+                    }
+
+                    // 刷新数据
+                    loadStats();
+                })
+                .catch(err => {
+                    isSearching = false;
+                    cooldownEndTime = Date.now() + COOLDOWN_SECONDS * 1000;
+                    startCooldownTimer();
+                    showToast('error', '搜索失败', err.message);
+                    updateSearchBtnUI();
+                });
+        }
+
+        function updateSearchBtnUI() {
+            const btn = document.getElementById('searchBtn');
+            const now = Date.now();
+
+            if (isSearching) {
+                btn.className = 'search-btn searching';
+                btn.innerHTML = '<span class="spinner"></span> 正在全网搜索...';
+                btn.disabled = true;
+                return;
+            }
+
+            if (now < cooldownEndTime) {
+                const remain = Math.ceil((cooldownEndTime - now) / 1000);
+                btn.className = 'search-btn cooldown';
+                btn.innerHTML = `⏱️ 冷却中 (${remain}秒)`;
+                btn.disabled = true;
+                return;
+            }
+
+            btn.className = 'search-btn ready';
+            btn.innerHTML = '🚀 立即全网搜索';
+            btn.disabled = false;
+        }
+
+        function startCooldownTimer() {
+            if (cooldownTimer) clearInterval(cooldownTimer);
+            updateSearchBtnUI();
+            cooldownTimer = setInterval(() => {
+                const now = Date.now();
+                if (now >= cooldownEndTime) {
+                    clearInterval(cooldownTimer);
+                    cooldownTimer = null;
+                }
+                updateSearchBtnUI();
+            }, 1000);
+        }
+
+        // ========== 提示条逻辑 ==========
+        function showToast(type, title, detail) {
+            const toast = document.getElementById('searchToast');
+            const icon = document.getElementById('toastIcon');
+            const titleEl = document.getElementById('toastTitle');
+            const detailEl = document.getElementById('toastDetail');
+
+            toast.className = 'search-toast show ' + type;
+            if (type === 'success') icon.textContent = '✅';
+            else if (type === 'error') icon.textContent = '❌';
+            else if (type === 'partial') icon.textContent = '⚠️';
+            else icon.textContent = 'ℹ️';
+
+            titleEl.textContent = title;
+            detailEl.innerHTML = detail;
+        }
+
+        function hideToast() {
+            document.getElementById('searchToast').classList.remove('show');
+        }
+
+        // ========== 渲染逻辑 ==========
+        function renderSummary(data) {
+            const latest = data.latest || [];
+            const articleStats = data.article_stats || {};
+            let successSources = 0, failedSources = 0;
+
+            latest.forEach(s => {
+                if (s.status === 'success') successSources++;
+                else failedSources++;
+            });
+
+            const total = articleStats.total || 0;
+            const month = articleStats.month || 0;
+            const h24 = articleStats.h24 || 0;
+
+            // 顺序：累计获取总量、本月新增、24h 新增总量、监控来源数、正常/总数
+            const html = `
+                <div class="summary-item"><div class="num purple">${total}</div><div class="label">累计获取总量</div></div>
+                <div class="summary-item"><div class="num orange">${month}</div><div class="label">本月新增</div></div>
+                <div class="summary-item"><div class="num green">${h24}</div><div class="label">24h 新增总量</div></div>
+                <div class="summary-item"><div class="num blue">${latest.length}</div><div class="label">监控来源数</div></div>
+                <div class="summary-item"><div class="num" style="color:${failedSources>0?'#f44336':'#4caf50'}">${successSources}/${latest.length}</div><div class="label">正常/总数</div></div>
+            `;
+            document.getElementById('summaryBar').innerHTML = html;
+        }
+
+        function renderClassifyCard(title, items, maxVal) {
+            if (!items || !items.length) {
+                return `<div class="classify-card"><h4>${title}</h4><div class="empty" style="padding:20px;">暂无数据</div></div>`;
+            }
+            const listHtml = items.map(item => {
+                const name = item.name || '未知';
+                const cnt = item.cnt || 0;
+                const pct = maxVal > 0 ? (cnt / maxVal * 100) : 0;
+                return `
+                    <li>
+                        <span class="name" title="${name}">${name}</span>
+                        <div class="bar-wrap"><div class="bar" style="width:${pct}%"></div></div>
+                        <span class="count">${cnt}</span>
+                    </li>
+                `;
+            }).join('');
+            return `
+                <div class="classify-card">
+                    <h4>${title}</h4>
+                    <ul class="classify-list">${listHtml}</ul>
+                </div>
+            `;
+        }
+
+        function renderClassifyStats(data) {
+            const totalCls = data.total_classify || {};
+            const monthCls = data.month_classify || {};
+
+            // 累计分类
+            const totalMaxBankuai = Math.max(...(totalCls.bankuai || []).map(i => i.cnt || 0), 1);
+            const totalMaxLaiyuan = Math.max(...(totalCls.laiyuan || []).map(i => i.cnt || 0), 1);
+            const totalMaxShengnei = Math.max(...(totalCls.shengnei || []).map(i => i.cnt || 0), 1);
+
+            document.getElementById('totalClassifyGrid').innerHTML = `
+                ${renderClassifyCard('📰 新闻所属板块', totalCls.bankuai, totalMaxBankuai)}
+                ${renderClassifyCard('🌐 新闻来源（网站）', totalCls.laiyuan, totalMaxLaiyuan)}
+                ${renderClassifyCard('📍 省内/省外', totalCls.shengnei, totalMaxShengnei)}
+            `;
+
+            // 本月分类
+            const monthMaxBankuai = Math.max(...(monthCls.bankuai || []).map(i => i.cnt || 0), 1);
+            const monthMaxLaiyuan = Math.max(...(monthCls.laiyuan || []).map(i => i.cnt || 0), 1);
+            const monthMaxShengnei = Math.max(...(monthCls.shengnei || []).map(i => i.cnt || 0), 1);
+
+            document.getElementById('monthClassifyGrid').innerHTML = `
+                ${renderClassifyCard('📰 新闻所属板块', monthCls.bankuai, monthMaxBankuai)}
+                ${renderClassifyCard('🌐 新闻来源（网站）', monthCls.laiyuan, monthMaxLaiyuan)}
+                ${renderClassifyCard('📍 省内/省外', monthCls.shengnei, monthMaxShengnei)}
+            `;
+        }
+
+        function renderCards(latest) {
+            const grid = document.getElementById('statsGrid');
+            if (!latest.length) {
+                grid.innerHTML = '<div class="empty" style="grid-column: 1 / -1;">暂无抽取记录，请先执行爬取任务</div>';
+                return;
+            }
+
+            const sourceMap = {
+                '中国劳动保障新闻网': '📰',
+                '中国就业网': '💼',
+                '省人社厅网站': '🏛️',
+                '人民日报': '📰',
+                '新华网': '📡'
+            };
+
+            grid.innerHTML = latest.map(item => {
+                const isSuccess = item.status === 'success';
+                const icon = sourceMap[item.source_name] || '📄';
+                const timeStr = item.extract_time ? new Date(item.extract_time).toLocaleString('zh-CN') : '-';
+
+                return `
+                    <div class="stat-card ${isSuccess ? 'success' : 'failed'}">
+                        <div class="source-name">
+                            <span>${icon} ${item.source_name}</span>
+                            <span class="status-badge ${isSuccess ? 'success' : 'failed'}">${isSuccess ? '正常' : '异常'}</span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="label">获取数据量</span>
+                            <span class="value fetched">${item.fetched_count || 0} 条</span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="label">新增到本地</span>
+                            <span class="value inserted">${item.inserted_count || 0} 条</span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="label">最近抽取</span>
+                            <span class="value">${timeStr}</span>
+                        </div>
+                        ${!isSuccess && item.error_msg ? `<div class="error-msg">${item.error_msg}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderBatches(batches) {
+            const tbody = document.getElementById('historyTable');
+            if (!batches.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="empty">暂无批次记录，请先执行爬取任务</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = batches.map(item => {
+                const totalFetched = item.total_fetched || 0;
+                const totalInserted = item.total_inserted || 0;
+                const sourceCount = item.source_count || 0;
+                const successCount = item.success_count || 0;
+                const failedCount = sourceCount - successCount;
+
+                let statusClass, statusText;
+                if (failedCount === 0) {
+                    statusClass = 'success';
+                    statusText = '全部成功';
+                } else if (successCount === 0) {
+                    statusClass = 'failed';
+                    statusText = '全部失败';
+                } else {
+                    statusClass = 'partial';
+                    statusText = '部分成功';
+                }
+
+                const timeStr = item.batch_time ? new Date(item.batch_time).toLocaleString('zh-CN') : '-';
+
+                return `
+                    <tr>
+                        <td>${timeStr}</td>
+                        <td>${totalFetched} 条</td>
+                        <td style="color:#4caf50; font-weight:600;">${totalInserted} 条</td>
+                        <td>${sourceCount} 个来源</td>
+                        <td>${successCount} / ${failedCount}</td>
+                        <td><span class="td-status ${statusClass}">${statusText}</span></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderPagination(pagination) {
+            const container = document.getElementById('pagination');
+            const page = pagination.page || 1;
+            const totalPages = pagination.total_pages || 1;
+            const total = pagination.total || 0;
+
+            if (totalPages <= 1) {
+                container.innerHTML = `<span class="page-info">共 ${total} 条记录</span>`;
+                return;
+            }
+
+            let html = '';
+            html += `<button ${page <= 1 ? 'disabled' : ''} onclick="goPage(${page - 1})">上一页</button>`;
+
+            const maxButtons = 7;
+            let start = Math.max(1, page - 3);
+            let end = Math.min(totalPages, start + maxButtons - 1);
+            if (end - start < maxButtons - 1) {
+                start = Math.max(1, end - maxButtons + 1);
+            }
+
+            if (start > 1) {
+                html += `<button onclick="goPage(1)">1</button>`;
+                if (start > 2) html += `<span class="page-info">...</span>`;
+            }
+
+            for (let i = start; i <= end; i++) {
+                html += `<button class="${i === page ? 'active' : ''}" onclick="goPage(${i})">${i}</button>`;
+            }
+
+            if (end < totalPages) {
+                if (end < totalPages - 1) html += `<span class="page-info">...</span>`;
+                html += `<button onclick="goPage(${totalPages})">${totalPages}</button>`;
+            }
+
+            html += `<button ${page >= totalPages ? 'disabled' : ''} onclick="goPage(${page + 1})">下一页</button>`;
+            html += `<span class="page-info">${page}/${totalPages} 页，共 ${total} 条</span>`;
+
+            container.innerHTML = html;
+        }
+
+        function goPage(p) {
+            pageState.page = p;
+            loadStats();
+        }
+
+        function updateSortIcons() {
+            document.querySelectorAll('th[data-sort]').forEach(th => {
+                const field = th.getAttribute('data-sort');
+                const icon = th.querySelector('.sort-icon');
+                if (!icon) return;
+                if (pageState.sort_by === field) {
+                    icon.textContent = pageState.order === 'desc' ? '▼' : '▲';
+                    icon.classList.add('active');
+                } else {
+                    icon.textContent = '⇅';
+                    icon.classList.remove('active');
+                }
+            });
+        }
+
+        // 表头排序点击事件
+        document.querySelectorAll('th[data-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const field = th.getAttribute('data-sort');
+                if (pageState.sort_by === field) {
+                    pageState.order = pageState.order === 'desc' ? 'asc' : 'desc';
+                } else {
+                    pageState.sort_by = field;
+                    pageState.order = 'desc';
+                }
+                pageState.page = 1;
+                loadStats();
+            });
+        });
+
+        function updateRefreshTime() {
+            const now = new Date().toLocaleString('zh-CN');
+            document.getElementById('refreshInfo').textContent = `数据更新时间: ${now} | 每 30 秒自动刷新`;
+        }
+
+        // 初始加载 + 定时刷新
+        loadStats();
+        setInterval(loadStats, 30000);
+    </script>
+</body>
+</html>
